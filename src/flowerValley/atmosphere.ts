@@ -186,8 +186,16 @@ export interface SkyRig {
   dispose: () => void;
 }
 
-export function createSkyRig(applyDirectEncoding: boolean): SkyRig {
-  const domeGeo = new THREE.SphereGeometry(260, 40, 24);
+export function createSkyRig(
+  applyDirectEncoding: boolean,
+  isMobile = false,
+): SkyRig {
+  const domeGeo = new THREE.SphereGeometry(
+    260,
+    isMobile ? 24 : 40,
+    isMobile ? 16 : 24,
+  );
+  const fbmOctaves = isMobile ? 4 : 5;
   const domeMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -246,7 +254,7 @@ export function createSkyRig(applyDirectEncoding: boolean): SkyRig {
         float v = 0.0;
         float amp = 0.5;
         mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < ${fbmOctaves}; i++) {
           v += amp * noise(p);
           p = rot * p * 2.06 + vec2(13.1, 7.7);
           amp *= 0.49;

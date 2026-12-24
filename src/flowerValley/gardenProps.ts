@@ -796,6 +796,7 @@ function patchWrappedRoseBloomMaterial(
 export function buildGardenProps(
   uniforms: GpuMeadowUniforms,
   isSoftwareGl: boolean,
+  isMobile = false,
 ): GardenPropsBundle {
   const rng = makeRng(4207);
   const group = new THREE.Group();
@@ -1187,8 +1188,8 @@ export function buildGardenProps(
   const canopyMesh = new THREE.InstancedMesh(canopyCardGeo, canopyMat, totalCanopyClusters);
   canopyMesh.customDepthMaterial = canopyDepthMat;
   canopyMesh.frustumCulled = false;
-  canopyMesh.castShadow = !isSoftwareGl;
-  canopyMesh.receiveShadow = !isSoftwareGl;
+  canopyMesh.castShadow = !isSoftwareGl && !isMobile;
+  canopyMesh.receiveShadow = !isSoftwareGl && !isMobile;
 
   // Bough anchors mirror createTreeTrunkGeometry so leafy sprays genuinely spring from branches
   const boughCenters: [number, number, number, number][] = [
@@ -1369,8 +1370,8 @@ export function buildGardenProps(
   const shrubMesh = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubMatrices.length);
   shrubMesh.customDepthMaterial = shrubDepthMat;
   shrubMesh.frustumCulled = false;
-  shrubMesh.castShadow = !isSoftwareGl;
-  shrubMesh.receiveShadow = !isSoftwareGl;
+  shrubMesh.castShadow = !isSoftwareGl && !isMobile;
+  shrubMesh.receiveShadow = !isSoftwareGl && !isMobile;
   const sTints = new Float32Array(shrubMatrices.length * 3);
   for (let i = 0; i < shrubMatrices.length; i++) {
     shrubMesh.setMatrixAt(i, shrubMatrices[i]);
@@ -1479,16 +1480,24 @@ export function buildGardenProps(
   patchWrappedPropMaterial(roseLeafDepthMat, uniforms, 0.042, false, 'fv-wrap-roseleaf-depth-v1');
 
   const roseBloomGeo = createRoseHeadGeometry();
-  const roseBloomMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    roughness: 0.56,
-    metalness: 0.0,
-    sheen: 0.44,
-    sheenRoughness: 0.65,
-    sheenColor: new THREE.Color(0xfff0f2),
-    envMapIntensity: 0.16,
-    side: THREE.DoubleSide,
-  });
+  const roseBloomMat = isMobile
+    ? new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.58,
+        metalness: 0.0,
+        envMapIntensity: 0.14,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        roughness: 0.56,
+        metalness: 0.0,
+        sheen: 0.44,
+        sheenRoughness: 0.65,
+        sheenColor: new THREE.Color(0xfff0f2),
+        envMapIntensity: 0.16,
+        side: THREE.DoubleSide,
+      });
   patchWrappedRoseBloomMaterial(roseBloomMat, uniforms, 0.045, 'fv-wrap-rosebloom-v1');
   disposables.push(roseLeafGeo, roseLeafMat, roseLeafDepthMat, roseBloomGeo, roseBloomMat);
 
@@ -1557,8 +1566,8 @@ export function buildGardenProps(
   const rLeafMesh = new THREE.InstancedMesh(roseLeafGeo, roseLeafMat, rLeafMatrices.length);
   rLeafMesh.customDepthMaterial = roseLeafDepthMat;
   rLeafMesh.frustumCulled = false;
-  rLeafMesh.castShadow = !isSoftwareGl;
-  rLeafMesh.receiveShadow = !isSoftwareGl;
+  rLeafMesh.castShadow = !isSoftwareGl && !isMobile;
+  rLeafMesh.receiveShadow = !isSoftwareGl && !isMobile;
   const rLeafTints = new Float32Array(rLeafMatrices.length * 3);
   for (let i = 0; i < rLeafMatrices.length; i++) {
     rLeafMesh.setMatrixAt(i, rLeafMatrices[i]);
@@ -1575,8 +1584,8 @@ export function buildGardenProps(
 
   const rBloomMesh = new THREE.InstancedMesh(roseBloomGeo, roseBloomMat, rBloomMatrices.length);
   rBloomMesh.frustumCulled = false;
-  rBloomMesh.castShadow = !isSoftwareGl;
-  rBloomMesh.receiveShadow = !isSoftwareGl;
+  rBloomMesh.castShadow = !isSoftwareGl && !isMobile;
+  rBloomMesh.receiveShadow = !isSoftwareGl && !isMobile;
   const rBloomTints = new Float32Array(rBloomMatrices.length * 3);
   for (let i = 0; i < rBloomMatrices.length; i++) {
     rBloomMesh.setMatrixAt(i, rBloomMatrices[i]);

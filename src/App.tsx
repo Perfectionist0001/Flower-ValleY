@@ -232,6 +232,15 @@ function detectSoftwareGl(): boolean {
   return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
 }
 
+function detectMobileDevice(): boolean {
+  const ua = navigator.userAgent || '';
+  const isMobileUa = /Mobi|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const isCompactTouch =
+    (navigator.maxTouchPoints > 1 || window.matchMedia?.('(pointer: coarse)').matches) &&
+    Math.min(window.screen.width, window.innerWidth) <= 1024;
+  return isMobileUa || isCompactTouch;
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const isNightRef = useRef<boolean>(false);
@@ -245,11 +254,18 @@ export default function App() {
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareGl();
+    const isMobile = detectMobileDevice();
+    const useComposer = !isSoftwareGl && !isMobile;
+    const maxDpr = isSoftwareGl ? 1 : isMobile ? 1.25 : 2;
+    const flowerCount = isMobile ? 2400 : FLOWER_COUNT;
+    const grassCount = isMobile ? 3000 : GRASS_TUFT_COUNT;
+    const fernCount = isMobile ? 220 : FERN_COUNT;
+    const butterflyCount = isMobile ? 10 : BUTTERFLY_COUNT;
 
     // ---------- Scene & Balanced Renderer ----------
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x98c1de);
-    scene.fog = new THREE.Fog(0x98c1de, 26, 72); // Deeper atmospheric haze while keeping 100m wrap seamless
+    scene.fog = new THREE.Fog(0x98c1de, isMobile ? 22 : 26, isMobile ? 58 : 72);
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -258,15 +274,15 @@ export default function App() {
     camera.rotation.order = 'YXZ';
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftwareGl && !isMobile,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.94;
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
     renderer.setSize(width, height);
     renderer.domElement.style.cursor = 'grab';
     container.appendChild(renderer.domElement);
@@ -311,19 +327,21 @@ export default function App() {
     const dirLight = new THREE.DirectionalLight(0xfff0d6, 1.55);
     dirLight.position.set(10, 22, 12);
     dirLight.castShadow = !isSoftwareGl;
-    dirLight.shadow.mapSize.set(2048, 2048);
+    const shadowSize = isMobile ? 1024 : 2048;
+    const shadowSpan = isMobile ? 16 : 24;
+    dirLight.shadow.mapSize.set(shadowSize, shadowSize);
     dirLight.shadow.camera.near = 2;
     dirLight.shadow.camera.far = 92;
-    dirLight.shadow.camera.left = -24;
-    dirLight.shadow.camera.right = 24;
-    dirLight.shadow.camera.top = 24;
-    dirLight.shadow.camera.bottom = -24;
+    dirLight.shadow.camera.left = -shadowSpan;
+    dirLight.shadow.camera.right = shadowSpan;
+    dirLight.shadow.camera.top = shadowSpan;
+    dirLight.shadow.camera.bottom = -shadowSpan;
     dirLight.shadow.bias = -0.0004;
     dirLight.shadow.normalBias = 0.025;
     scene.add(dirLight);
     scene.add(dirLight.target);
 
-    const skyRig = createSkyRig(isSoftwareGl);
+    const skyRig = createSkyRig(!useComposer, isMobile);
     scene.add(skyRig.dome);
     scene.add(skyRig.sunGroup);
     scene.add(skyRig.moonGroup);
@@ -335,10 +353,11 @@ export default function App() {
     scene.add(ridgeNear);
 
     // Endless rolling terrain mesh tracking player XZ
-    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = isMobile ? 2 : Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const meadowTex = createMeadowGroundTexture();
     meadowTex.anisotropy = maxAniso;
-    const groundGeo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, 96, 96);
+    const terrainSegs = isMobile ? 52 : 96;
+    const groundGeo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, terrainSegs, terrainSegs);
     const groundMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: meadowTex,
@@ -354,7 +373,7 @@ export default function App() {
     scene.add(ground);
 
     // ---------- Endlessly Wrapped Garden Props & Exact Colliders ----------
-    const gardenProps = buildGardenProps(gpuUniforms, isSoftwareGl);
+    const gardenProps = buildGardenProps(gpuUniforms, isSoftwareGl, isMobile);
     scene.add(gardenProps.group);
     const colliders = gardenProps.colliders;
 
@@ -366,9 +385,9 @@ export default function App() {
     const tempColor = new THREE.Color();
 
     // ---------- 7,000 Endless Flowers Across 7 Species in Natural Botanical Drifts ----------
-    const stemBasePos = new Float32Array(FLOWER_COUNT * 2);
-    const stemPhase = new Float32Array(FLOWER_COUNT);
-    const stemHeight = new Float32Array(FLOWER_COUNT);
+    const stemBasePos = new Float32Array(flowerCount * 2);
+    const stemPhase = new Float32Array(flowerCount);
+    const stemHeight = new Float32Array(flowerCount);
 
     const headData: Record<
       FlowerType,
@@ -425,14 +444,14 @@ export default function App() {
     });
     patchFlowerStemMaterial(stemDepthMat, gpuUniforms, 'fv-endless-stem-depth-v2');
 
-    const stemMesh = new THREE.InstancedMesh(stemGeo, stemMat, FLOWER_COUNT);
+    const stemMesh = new THREE.InstancedMesh(stemGeo, stemMat, flowerCount);
     stemMesh.customDepthMaterial = stemDepthMat;
     stemMesh.frustumCulled = false;
-    stemMesh.castShadow = !isSoftwareGl;
-    stemMesh.receiveShadow = !isSoftwareGl;
+    stemMesh.castShadow = false; // Tiny thin stems add heavy shadow cost with minimal visual difference
+    stemMesh.receiveShadow = !isSoftwareGl && !isMobile;
 
     staticMatrix.identity();
-    for (let i = 0; i < FLOWER_COUNT; i++) {
+    for (let i = 0; i < flowerCount; i++) {
       let sx = 0;
       let sz = 0;
       let type: FlowerType;
@@ -534,15 +553,22 @@ export default function App() {
     };
 
     const createPetalMaterial = (doubleSide: boolean, cacheKey: string) => {
-      const mat = new THREE.MeshPhysicalMaterial({
-        roughness: 0.58,
-        metalness: 0.0,
-        sheen: 0.38,
-        sheenRoughness: 0.68,
-        sheenColor: new THREE.Color(0xfaf0e6),
-        envMapIntensity: 0.16,
-        side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
-      });
+      const mat = isMobile
+        ? new THREE.MeshStandardMaterial({
+            roughness: 0.6,
+            metalness: 0.0,
+            envMapIntensity: 0.14,
+            side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            roughness: 0.58,
+            metalness: 0.0,
+            sheen: 0.38,
+            sheenRoughness: 0.68,
+            sheenColor: new THREE.Color(0xfaf0e6),
+            envMapIntensity: 0.16,
+            side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+          });
       if (cacheKey) {
         patchFlowerHeadMaterial(mat, gpuUniforms, cacheKey);
       }
@@ -554,7 +580,7 @@ export default function App() {
     });
     patchFlowerHeadMaterial(headDepthMat, gpuUniforms, 'fv-endless-head-depth-v2');
 
-    const headMats: Record<FlowerType, THREE.MeshPhysicalMaterial> = {
+    const headMats: Record<FlowerType, THREE.Material> = {
       rose: createPetalMaterial(true, 'fv-endless-head-rose-v2'),
       bloom: createPetalMaterial(true, 'fv-endless-head-bloom-v2'),
       tulip: createPetalMaterial(true, 'fv-endless-head-tulip-v2'),
@@ -580,8 +606,8 @@ export default function App() {
       const mesh = new THREE.InstancedMesh(geo, headMats[type], count);
       mesh.customDepthMaterial = headDepthMat;
       mesh.frustumCulled = false;
-      mesh.castShadow = !isSoftwareGl;
-      mesh.receiveShadow = !isSoftwareGl;
+      mesh.castShadow = !isSoftwareGl && !isMobile;
+      mesh.receiveShadow = !isSoftwareGl && !isMobile;
 
       for (let i = 0; i < count; i++) {
         mesh.setMatrixAt(i, staticMatrix);
@@ -599,9 +625,9 @@ export default function App() {
 
     // ---------- 650 Woodland Ferns (GPU wrap + spring wind + player wake) ----------
     const fernGeo = createFernRosetteGeometry();
-    const fernBasePos = new Float32Array(FERN_COUNT * 2);
-    const fernPhase = new Float32Array(FERN_COUNT);
-    const fernParams = new Float32Array(FERN_COUNT * 2);
+    const fernBasePos = new Float32Array(fernCount * 2);
+    const fernPhase = new Float32Array(fernCount);
+    const fernParams = new Float32Array(fernCount * 2);
     const fernMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       side: THREE.DoubleSide,
@@ -610,11 +636,11 @@ export default function App() {
       envMapIntensity: 0.11,
     });
     patchFernMaterial(fernMat, gpuUniforms, 'fv-endless-fern-v1');
-    const fernMesh = new THREE.InstancedMesh(fernGeo, fernMat, FERN_COUNT);
+    const fernMesh = new THREE.InstancedMesh(fernGeo, fernMat, fernCount);
     fernMesh.frustumCulled = false;
-    fernMesh.castShadow = !isSoftwareGl;
-    fernMesh.receiveShadow = !isSoftwareGl;
-    for (let i = 0; i < FERN_COUNT; i++) {
+    fernMesh.castShadow = !isSoftwareGl && !isMobile;
+    fernMesh.receiveShadow = !isSoftwareGl && !isMobile;
+    for (let i = 0; i < fernCount; i++) {
       const spot = sampleTileSpot(1.15, colliders, 0.35);
       fernMesh.setMatrixAt(i, staticMatrix);
       fernBasePos[i * 2] = spot.x;
@@ -634,9 +660,9 @@ export default function App() {
 
     // ---------- 7,500 Endless 3-Blade Grass Tufts (= 22,500 blades, GPU wrap + wake) ----------
     const grassGeo = createGrassTuftGeometry();
-    const grassBasePos = new Float32Array(GRASS_TUFT_COUNT * 2);
-    const grassPhase = new Float32Array(GRASS_TUFT_COUNT);
-    const grassParams = new Float32Array(GRASS_TUFT_COUNT * 3);
+    const grassBasePos = new Float32Array(grassCount * 2);
+    const grassPhase = new Float32Array(grassCount);
+    const grassParams = new Float32Array(grassCount * 3);
 
     const grassMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -647,11 +673,11 @@ export default function App() {
     });
     patchGrassMaterial(grassMat, gpuUniforms, 'fv-endless-grass-v1');
 
-    const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, GRASS_TUFT_COUNT);
+    const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
     grassMesh.frustumCulled = false;
-    grassMesh.receiveShadow = !isSoftwareGl;
+    grassMesh.receiveShadow = !isSoftwareGl && !isMobile;
 
-    for (let i = 0; i < GRASS_TUFT_COUNT; i++) {
+    for (let i = 0; i < grassCount; i++) {
       const spot = sampleTileSpot(0.28, colliders, 0.25);
       grassMesh.setMatrixAt(i, staticMatrix);
       grassBasePos[i * 2] = spot.x;
@@ -672,11 +698,11 @@ export default function App() {
     scene.add(grassMesh);
 
     // ---------- 18 Endless Butterflies (GPU X/Z wrap + figure-8 flight) ----------
-    const pathParams = new Float32Array(BUTTERFLY_COUNT * 4);
-    const flightParams = new Float32Array(BUTTERFLY_COUNT * 4);
-    const flapSpeeds = new Float32Array(BUTTERFLY_COUNT);
+    const pathParams = new Float32Array(butterflyCount * 4);
+    const flightParams = new Float32Array(butterflyCount * 4);
+    const flapSpeeds = new Float32Array(butterflyCount);
 
-    for (let i = 0; i < BUTTERFLY_COUNT; i++) {
+    for (let i = 0; i < butterflyCount; i++) {
       pathParams[i * 4] = (Math.random() * 2 - 1) * 24;
       pathParams[i * 4 + 1] = 1.45 + Math.random() * 1.4;
       pathParams[i * 4 + 2] = (Math.random() * 2 - 1) * 24;
@@ -703,14 +729,21 @@ export default function App() {
     attachButterflyAttrs(rightWingGeo);
     attachButterflyAttrs(bodyGeo);
 
-    const wingMat = new THREE.MeshPhysicalMaterial({
-      side: THREE.DoubleSide,
-      roughness: 0.48,
-      metalness: 0.0,
-      sheen: 0.3,
-      sheenColor: new THREE.Color(0xfff5eb),
-      envMapIntensity: 0.2,
-    });
+    const wingMat = isMobile
+      ? new THREE.MeshStandardMaterial({
+          side: THREE.DoubleSide,
+          roughness: 0.5,
+          metalness: 0.0,
+          envMapIntensity: 0.18,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          side: THREE.DoubleSide,
+          roughness: 0.48,
+          metalness: 0.0,
+          sheen: 0.3,
+          sheenColor: new THREE.Color(0xfff5eb),
+          envMapIntensity: 0.2,
+        });
     patchButterflyMaterial(wingMat, gpuUniforms, 'fv-endless-bfly-wing-v1', true);
 
     const bodyMat = new THREE.MeshStandardMaterial({
@@ -720,15 +753,15 @@ export default function App() {
     });
     patchButterflyMaterial(bodyMat, gpuUniforms, 'fv-endless-bfly-body-v1', false);
 
-    const leftWingMesh = new THREE.InstancedMesh(leftWingGeo, wingMat, BUTTERFLY_COUNT);
-    const rightWingMesh = new THREE.InstancedMesh(rightWingGeo, wingMat, BUTTERFLY_COUNT);
-    const bodyMesh = new THREE.InstancedMesh(bodyGeo, bodyMat, BUTTERFLY_COUNT);
+    const leftWingMesh = new THREE.InstancedMesh(leftWingGeo, wingMat, butterflyCount);
+    const rightWingMesh = new THREE.InstancedMesh(rightWingGeo, wingMat, butterflyCount);
+    const bodyMesh = new THREE.InstancedMesh(bodyGeo, bodyMat, butterflyCount);
     leftWingMesh.frustumCulled = false;
     rightWingMesh.frustumCulled = false;
     bodyMesh.frustumCulled = false;
 
-    const wingTints = new Float32Array(BUTTERFLY_COUNT * 3);
-    for (let i = 0; i < BUTTERFLY_COUNT; i++) {
+    const wingTints = new Float32Array(butterflyCount * 3);
+    for (let i = 0; i < butterflyCount; i++) {
       leftWingMesh.setMatrixAt(i, staticMatrix);
       rightWingMesh.setMatrixAt(i, staticMatrix);
       bodyMesh.setMatrixAt(i, staticMatrix);
@@ -747,12 +780,12 @@ export default function App() {
     scene.add(rightWingMesh);
     scene.add(bodyMesh);
 
-    // ---------- Restrained Post-Processing ----------
+    // ---------- Restrained Post-Processing (Desktop only; phones render directly for 60 FPS) ----------
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     let gradePass: ShaderPass | null = null;
-    if (!isSoftwareGl) {
-      const pr = Math.min(window.devicePixelRatio, 2);
+    if (useComposer) {
+      const pr = Math.min(window.devicePixelRatio, maxDpr);
       composer = new EffectComposer(renderer);
       composer.setPixelRatio(pr);
       composer.setSize(width, height);
@@ -1034,8 +1067,9 @@ export default function App() {
       const nextH = container.clientHeight || window.innerHeight;
       camera.aspect = nextW / nextH;
       camera.updateProjectionMatrix();
+      const pr = Math.min(window.devicePixelRatio, maxDpr);
+      renderer.setPixelRatio(pr);
       renderer.setSize(nextW, nextH);
-      const pr = Math.min(window.devicePixelRatio, 2);
       if (composer) composer.setSize(nextW, nextH);
       if (bloomPass) bloomPass.resolution.set(nextW, nextH);
       if (gradePass) gradePass.uniforms.uResolution.value.set(nextW * pr, nextH * pr);
