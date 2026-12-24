@@ -1,0 +1,6 @@
+{
+  "name": "Flower Valley",
+  "description": "An interactive 3D Flower Valley where you can scroll or swipe to walk endlessly through swaying blooms, tulips, and daisies.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
