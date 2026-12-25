@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { ChevronUp, Moon, Sun } from 'lucide-react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -246,8 +246,18 @@ export default function App() {
   const isNightRef = useRef<boolean>(false);
   const transitionProgressRef = useRef<number>(0);
 
+  // Zero-rerender refs for silky-smooth mobile joystick & jump controls
+  const touchMoveRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const touchJumpRef = useRef<boolean>(false);
+  const joyBaseRef = useRef<HTMLDivElement | null>(null);
+  const joyKnobRef = useRef<HTMLDivElement | null>(null);
+  const joyPointerIdRef = useRef<number | null>(null);
+
   const [isNight, setIsNight] = useState(false);
   const [contextLost, setContextLost] = useState(false);
+  const [showTouchControls] = useState(() =>
+    typeof window !== 'undefined' ? detectMobileDevice() : false,
+  );
 
   useEffect(() => {
     const container = mountRef.current;
@@ -806,10 +816,11 @@ export default function App() {
       renderer.compile(scene, camera);
     }
 
-    // ---------- Inputs: WASD/Arrows, 2D Scroll (all directions), Mouse Motion & Drag-Look ----------
+    // ---------- Inputs: WASD/Arrows, 2D Scroll, Mouse Look, and Multi-Touch Look ----------
     const keys = new Set<string>();
     let jumpQueued = false;
     let dragging = false;
+    let lookPointerId: number | null = null;
     let lastPointerX = 0;
     let lastPointerY = 0;
     let targetYaw = player.yaw;
@@ -844,7 +855,10 @@ export default function App() {
     const onBlur = () => {
       keys.clear();
       dragging = false;
+      lookPointerId = null;
       mouseActive = false;
+      touchMoveRef.current.x = 0;
+      touchMoveRef.current.y = 0;
       renderer.domElement.style.cursor = 'grab';
     };
 
@@ -864,6 +878,8 @@ export default function App() {
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (lookPointerId !== null) return;
+      lookPointerId = e.pointerId;
       dragging = true;
       lastPointerX = e.clientX;
       lastPointerY = e.clientY;
@@ -871,19 +887,19 @@ export default function App() {
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (dragging) {
+      if (dragging && e.pointerId === lookPointerId) {
         const dx = e.clientX - lastPointerX;
         const dy = e.clientY - lastPointerY;
         lastPointerX = e.clientX;
         lastPointerY = e.clientY;
-        const sensitivity = e.pointerType === 'touch' ? 0.0062 : 0.0046;
+        const sensitivity = e.pointerType === 'touch' ? 0.0065 : 0.0046;
         targetYaw -= dx * sensitivity;
         targetPitch = THREE.MathUtils.clamp(targetPitch - dy * sensitivity, -1.18, 1.05);
         return;
       }
 
       if (e.pointerType === 'mouse') {
-        // Ignore mouse steering while hovering UI controls (e.g., top-right Day/Night button)
+        // Ignore mouse steering while hovering UI controls (e.g., top-right Day/Night symbol)
         if (e.target !== renderer.domElement) {
           mouseActive = false;
           return;
@@ -895,9 +911,12 @@ export default function App() {
       }
     };
 
-    const onPointerUp = () => {
-      dragging = false;
-      renderer.domElement.style.cursor = 'grab';
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId === lookPointerId) {
+        lookPointerId = null;
+        dragging = false;
+        renderer.domElement.style.cursor = 'grab';
+      }
     };
 
     const onPointerLeave = () => {
@@ -966,21 +985,29 @@ export default function App() {
       player.yaw = THREE.MathUtils.lerp(player.yaw, targetYaw, lookLerp);
       player.pitch = THREE.MathUtils.lerp(player.pitch, targetPitch, lookLerp);
 
-      const forward =
+      const keyForward =
         (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
         (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-      const right =
+      const keyRight =
         (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
         (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-      const jog = keys.has('ShiftLeft') || keys.has('ShiftRight');
+      const joyX = touchMoveRef.current.x;
+      const joyY = touchMoveRef.current.y;
+      const joyMag = Math.hypot(joyX, joyY);
+      const forward = THREE.MathUtils.clamp(keyForward + joyY, -1, 1);
+      const right = THREE.MathUtils.clamp(keyRight + joyX, -1, 1);
+      const jog =
+        keys.has('ShiftLeft') || keys.has('ShiftRight') || joyMag > 0.86;
+      const jumpPressed = jumpQueued || touchJumpRef.current;
 
       updatePlayerPhysics(
         player,
-        { forward, right, jog, jumpPressed: jumpQueued },
+        { forward, right, jog, jumpPressed },
         colliders,
         dt,
       );
       jumpQueued = false;
+      touchJumpRef.current = false;
 
       // Smooth Day / Night transition through golden dusk
       const targetProgress = isNightRef.current ? 1 : 0;
@@ -1140,8 +1167,60 @@ export default function App() {
     setIsNight(next);
   };
 
+  const updateJoystick = (clientX: number, clientY: number) => {
+    const base = joyBaseRef.current;
+    const knob = joyKnobRef.current;
+    if (!base || !knob) return;
+    const rect = base.getBoundingClientRect();
+    const maxRadius = rect.width * 0.36;
+    let dx = clientX - (rect.left + rect.width * 0.5);
+    let dy = clientY - (rect.top + rect.height * 0.5);
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius) {
+      dx = (dx / dist) * maxRadius;
+      dy = (dy / dist) * maxRadius;
+    }
+    knob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    touchMoveRef.current.x = dx / maxRadius;
+    touchMoveRef.current.y = -dy / maxRadius;
+  };
+
+  const resetJoystick = () => {
+    joyPointerIdRef.current = null;
+    touchMoveRef.current.x = 0;
+    touchMoveRef.current.y = 0;
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+  };
+
+  const handleJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (joyPointerIdRef.current !== null) return;
+    joyPointerIdRef.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    updateJoystick(e.clientX, e.clientY);
+  };
+
+  const handleJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.pointerId !== joyPointerIdRef.current) return;
+    updateJoystick(e.clientX, e.clientY);
+  };
+
+  const handleJoyUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.pointerId !== joyPointerIdRef.current) return;
+    resetJoystick();
+  };
+
+  const handleJumpDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    touchJumpRef.current = true;
+  };
+
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#8cb8d6]">
+    <div className="relative h-screen w-screen overflow-hidden bg-[#8cb8d6] select-none">
       <div ref={mountRef} className="h-full w-full touch-none" />
 
       {contextLost && (
@@ -1170,6 +1249,38 @@ export default function App() {
           />
         )}
       </button>
+
+      {showTouchControls && (
+        <>
+          <div
+            ref={joyBaseRef}
+            onPointerDown={handleJoyDown}
+            onPointerMove={handleJoyMove}
+            onPointerUp={handleJoyUp}
+            onPointerCancel={handleJoyUp}
+            aria-label="Move joystick"
+            className="fixed bottom-6 left-5 z-10 flex h-28 w-28 touch-none items-center justify-center rounded-full border border-white/35 bg-black/20 shadow-[0_2px_10px_rgba(0,0,0,0.22)]"
+          >
+            <span className="pointer-events-none absolute top-2 h-1.5 w-1.5 rounded-full bg-white/45" />
+            <span className="pointer-events-none absolute bottom-2 h-1.5 w-1.5 rounded-full bg-white/45" />
+            <span className="pointer-events-none absolute left-2 h-1.5 w-1.5 rounded-full bg-white/45" />
+            <span className="pointer-events-none absolute right-2 h-1.5 w-1.5 rounded-full bg-white/45" />
+            <div
+              ref={joyKnobRef}
+              className="pointer-events-none h-11 w-11 rounded-full border border-white/60 bg-white/35 shadow-[0_2px_8px_rgba(0,0,0,0.28)]"
+            />
+          </div>
+
+          <button
+            type="button"
+            onPointerDown={handleJumpDown}
+            aria-label="Jump"
+            className="fixed right-6 bottom-9 z-10 flex h-14 w-14 touch-none items-center justify-center rounded-full border border-white/35 bg-black/20 text-white shadow-[0_2px_10px_rgba(0,0,0,0.22)] active:scale-95 active:bg-white/25"
+          >
+            <ChevronUp className="h-7 w-7 drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]" aria-hidden="true" />
+          </button>
+        </>
+      )}
     </div>
   );
 }
